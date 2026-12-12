@@ -1,32 +1,17 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getRepoMetadata, getRepoTree } from "@/lib/github";
+import { NextRequest } from "next/server";
 import { generateImpactAnalysis } from "@/lib/ai";
 import { impactAnalysisPrompt } from "@/lib/prompts";
+import { loadRepository, promptTree } from "@/lib/repository-analysis";
+import { apiError, repositoryRoute } from "@/lib/repository-route";
 
-export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url);
-  const owner = searchParams.get("owner");
-  const repo = searchParams.get("repo");
-  const filePath = searchParams.get("file");
+const impact = repositoryRoute(async (owner, repo, params) => {
+  const file = params.get("file")!;
+  const { metadata, tree } = await loadRepository(owner, repo, { manifest: false });
+  return generateImpactAnalysis(impactAnalysisPrompt(file, promptTree(tree, 300), metadata.fullName));
+}, { requiresAI: true });
 
-  if (!owner || !repo || !filePath) {
-    return NextResponse.json({ success: false, error: "Missing owner, repo, or file" }, { status: 400 });
-  }
-
-  try {
-    if (!process.env.GROQ_API_KEY) {
-      return NextResponse.json({ success: false, error: "GROQ_API_KEY not configured" }, { status: 500 });
-    }
-
-    const metadata = await getRepoMetadata(owner, repo);
-    const treeItems = await getRepoTree(owner, repo, metadata.defaultBranch);
-    const treeStr = treeItems.slice(0, 300).map((i) => i.path).join("\n");
-
-    const prompt = impactAnalysisPrompt(filePath, treeStr, `${owner}/${repo}`);
-    const result = await generateImpactAnalysis(prompt);
-
-    return NextResponse.json({ success: true, data: result });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
-  }
+export function GET(request: NextRequest) {
+  const file = request.nextUrl.searchParams.get("file");
+  if (!file?.trim() || file.length > 4096) return apiError("Enter a valid file path.", 400);
+  return impact(request);
 }

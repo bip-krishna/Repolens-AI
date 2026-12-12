@@ -1,34 +1,46 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import type { GitData } from "@/types";
 
-export function useGitData(owner: string, repo: string) {
-  const [gitData, setGitData] = useState<GitData | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchGitData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/git?owner=${owner}&repo=${repo}`);
-      const data = await res.json();
-      if (data.success) {
-        setGitData(data.data);
-      } else {
-        setError(data.error || "Failed to fetch git data");
-      }
-    } catch (err: any) {
-      setError(err.message || "Network error");
-    } finally {
-      setLoading(false);
-    }
-  }, [owner, repo]);
+export function useGitData(owner: string, repo: string, enabled: boolean) {
+  const query = new URLSearchParams({ owner, repo }).toString();
+  const [revision, setRevision] = useState(0);
+  const [result, setResult] = useState<{
+    query: string;
+    revision: number;
+    data: GitData | null;
+    error: string | null;
+  } | null>(null);
 
   useEffect(() => {
-    fetchGitData();
-  }, [fetchGitData]);
+    if (!enabled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
 
-  return { gitData, loading, error, refetch: fetchGitData };
+    async function readHistory() {
+      try {
+        const response = await fetch(`/api/git?${query}`, { signal });
+        const data = await response.json();
+        if (!data.success) throw new Error(data.error || "Failed to fetch Git history");
+        if (!signal.aborted) setResult({ query, revision, data: data.data, error: null });
+      } catch (error) {
+        if (!signal.aborted) {
+          const message = error instanceof Error ? error.message : "Network error";
+          setResult({ query, revision, data: null, error: message });
+        }
+      }
+    }
+
+    void readHistory();
+    return () => controller.abort();
+  }, [enabled, query, revision]);
+
+  const current = result?.query === query && result.revision === revision ? result : null;
+  return {
+    gitData: current?.data ?? null,
+    loading: enabled && !current,
+    error: current?.error ?? null,
+    refetch: () => setRevision(value => value + 1),
+  };
 }

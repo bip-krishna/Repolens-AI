@@ -1,36 +1,50 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 
-/**
- * Generic hook for lazy-loading AI-powered analysis data.
- * Only fetches when explicitly triggered (e.g., when a tab is selected).
- */
 export function useLazyFetch<T>(url: string) {
-  const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [fetched, setFetched] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  const [result, setResult] = useState<{
+    url: string;
+    data: T | null;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
+  const current = result?.url === url ? result : null;
+  const fetched = Boolean(current && !current.loading && !current.error);
+
+  useEffect(() => () => {
+    request.current?.abort();
+    request.current = null;
+  }, [url]);
 
   const fetch_ = useCallback(async () => {
-    if (fetched) return; // Don't re-fetch
-    setLoading(true);
-    setError(null);
+    if (request.current || fetched) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    request.current = controller;
+    setResult({ url, data: null, loading: true, error: null });
+
     try {
-      const res = await fetch(url);
-      const json = await res.json();
-      if (json.success) {
-        setData(json.data);
-      } else {
-        setError(json.error || "Failed to fetch");
+      const response = await fetch(url, { signal });
+      const data = await response.json();
+      if (!data.success) throw new Error(data.error || "Failed to fetch");
+      if (!signal.aborted) setResult({ url, data: data.data, loading: false, error: null });
+    } catch (error) {
+      if (!signal.aborted) {
+        const message = error instanceof Error ? error.message : "Network error";
+        setResult({ url, data: null, loading: false, error: message });
       }
-    } catch (err: any) {
-      setError(err.message || "Network error");
     } finally {
-      setLoading(false);
-      setFetched(true);
+      if (request.current === controller) request.current = null;
     }
   }, [url, fetched]);
 
-  return { data, loading, error, fetch: fetch_, fetched };
+  return {
+    data: current?.data ?? null,
+    loading: current?.loading ?? false,
+    error: current?.error ?? null,
+    fetch: fetch_,
+    fetched,
+  };
 }

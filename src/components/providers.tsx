@@ -2,6 +2,7 @@
 
 import { ThemeProvider as NextThemesProvider } from "next-themes";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { MotionConfig } from "framer-motion";
 import { type ReactNode } from "react";
 
 export function Providers({ children }: { children: ReactNode }) {
@@ -12,9 +13,9 @@ export function Providers({ children }: { children: ReactNode }) {
       enableSystem
       disableTransitionOnChange
     >
-      <TooltipProvider>
-        {children}
-      </TooltipProvider>
+      <MotionConfig reducedMotion="user">
+        <TooltipProvider>{children}</TooltipProvider>
+      </MotionConfig>
     </NextThemesProvider>
   );
 }

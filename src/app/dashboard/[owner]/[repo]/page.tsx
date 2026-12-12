@@ -1,8 +1,10 @@
 "use client";
 
-import { use, useEffect } from "react";
+import { use, useState, type ComponentProps } from "react";
+import Link from "next/link";
 import { motion } from "framer-motion";
-import { Star, GitFork, Eye, AlertCircle, ExternalLink, Code, FileText, Loader2, Sparkles, LineChart } from "lucide-react";
+import { Star, GitFork, Eye, AlertCircle, ExternalLink, Code, FileText, Loader2, ArrowUpRight, type LucideIcon } from "lucide-react";
+import type { RepoOverview, CodeQualityScore, HealthMetrics, DetectedFeature, AISuggestion, SecurityReport, ComplexityMetrics, ExecutionFlowData, IssueAnalytics as IssueData, PRAnalytics as PullData } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -56,25 +58,25 @@ import { ArchitectureDiagram } from "@/components/visualization/ArchitectureDiag
 import { ExecutionFlow } from "@/components/visualization/ExecutionFlow";
 import { ChatInterface } from "@/components/chat/ChatInterface";
 
-function StatCard({ icon: Icon, label, value }: { icon: any; label: string; value: string | number }) {
+const sections = [
+  ["overview", "Overview"], ["structure", "Structure"], ["architecture", "Architecture"],
+  ["git", "Git & History"], ["quality", "Quality & Security"], ["onboarding", "Onboarding"],
+  ["insights", "Insights"], ["chat", "Chat"],
+];
+
+function StatCard({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value: number }) {
   return (
-    <div className="liquid-glass rounded-xl p-4 flex items-center gap-3 hover:scale-105 transition-transform">
-      <div className="p-2 rounded-lg bg-white/10">
-        <Icon className="h-4 w-4 text-white" />
-      </div>
-      <div>
-        <div className="text-lg font-bold text-white">{typeof value === "number" ? value.toLocaleString() : value}</div>
-        <div className="text-xs text-white/50">{label}</div>
-      </div>
+    <div className="report-stat">
+      <Icon size={18} aria-hidden="true" />
+      <div><strong>{value.toLocaleString()}</strong><small>{label}</small></div>
     </div>
   );
 }
 
 function LoadingCard({ label }: { label: string }) {
   return (
-    <div className="liquid-glass rounded-2xl p-8 flex flex-col items-center justify-center gap-3">
-      <Loader2 className="h-6 w-6 text-white/40 animate-spin" />
-      <span className="text-sm text-white/40">{label}</span>
+    <div className="liquid-glass load-section" role="status">
+      <span>{label}</span><Loader2 className="animate-spin" size={20} aria-hidden="true" />
     </div>
   );
 }
@@ -82,78 +84,68 @@ function LoadingCard({ label }: { label: string }) {
 function LazySection({ title, loading, error, fetched, onLoad, children }: {
   title: string; loading: boolean; error: string | null; fetched: boolean; onLoad: () => void; children: React.ReactNode;
 }) {
-  if (!fetched) {
-    return (
-      <div className="liquid-glass rounded-2xl p-8 flex flex-col items-center justify-center gap-3">
-        <button
-          onClick={onLoad}
-          className="liquid-glass rounded-xl px-6 py-3 text-sm text-white/60 hover:text-white hover:bg-white/10 transition-colors flex items-center gap-2"
-        >
-          <Sparkles className="h-4 w-4" />
-          Load {title}
-        </button>
-        <span className="text-xs text-white/30">Click to generate AI analysis</span>
-      </div>
-    );
-  }
-  if (loading) return <LoadingCard label={`Generating ${title}...`} />;
+  if (loading) return <LoadingCard label={`Loading ${title}…`} />;
   if (error) return (
-    <div className="liquid-glass rounded-2xl p-6 text-center">
-      <p className="text-sm text-red-400/60">{error}</p>
+    <div className="liquid-glass load-section" role="alert">
+      <div><h3>{title}</h3><p className="mt-1 text-sm text-red-200">{error}</p></div>
+      <button className="report-action" onClick={onLoad}>Try again</button>
+    </div>
+  );
+  if (!fetched) return (
+    <div className="liquid-glass load-section">
+      <h3>{title}</h3>
+      <button className="report-action" onClick={onLoad} aria-label={`Load ${title}`}>
+        Load <ArrowUpRight size={15} aria-hidden="true" />
+      </button>
     </div>
   );
   return <>{children}</>;
 }
 
-export default function RepoAnalysisPage({ params }: { params: Promise<{ owner: string; repo: string }> }) {
+export default function RepoAnalysisPage({ params, searchParams }: {
+  params: Promise<{ owner: string; repo: string }>;
+  searchParams: Promise<{ view?: string | string[] }>;
+}) {
   const { owner, repo } = use(params);
-  const { analysis, loading, error } = useAnalysis(owner, repo);
+  const { view } = use(searchParams);
+  const initialSection = sections.find(([value]) => value === view)?.[0] ?? "overview";
+  return <RepositoryReport key={`${owner}/${repo}`} owner={owner} repo={repo} initialSection={initialSection} />;
+}
 
-  // Lazy-loaded AI features
-  const overview = useLazyFetch<any>(`/api/ai/overview?owner=${owner}&repo=${repo}`);
-  const quality = useLazyFetch<any>(`/api/ai/quality?owner=${owner}&repo=${repo}`);
-  const health = useLazyFetch<any>(`/api/ai/health?owner=${owner}&repo=${repo}`);
-  const features = useLazyFetch<any>(`/api/ai/features?owner=${owner}&repo=${repo}`);
-  const suggestions = useLazyFetch<any>(`/api/ai/suggestions?owner=${owner}&repo=${repo}`);
-  const security = useLazyFetch<any>(`/api/ai/security?owner=${owner}&repo=${repo}`);
-  const complexity = useLazyFetch<any>(`/api/ai/architecture?owner=${owner}&repo=${repo}&type=complexity`);
-  const executionFlow = useLazyFetch<any>(`/api/ai/architecture?owner=${owner}&repo=${repo}&type=execution-flow`);
-  const learning = useLazyFetch<any>(`/api/ai/onboarding?owner=${owner}&repo=${repo}&type=learning`);
+function RepositoryReport({ owner, repo, initialSection }: { owner: string; repo: string; initialSection: string }) {
+  const query = new URLSearchParams({ owner, repo }).toString();
+  const { analysis, loading, error, summaryLoading, refetch } = useAnalysis(owner, repo);
 
-  // Phase 7 fetches
-  const issues = useLazyFetch<any>(`/api/git/issues?owner=${owner}&repo=${repo}`);
-  const pulls = useLazyFetch<any>(`/api/git/pulls?owner=${owner}&repo=${repo}`);
+  const overview = useLazyFetch<RepoOverview>(`/api/ai/overview?${query}`);
+  const quality = useLazyFetch<CodeQualityScore>(`/api/ai/quality?${query}`);
+  const health = useLazyFetch<HealthMetrics>(`/api/ai/health?${query}`);
+  const features = useLazyFetch<{ features: DetectedFeature[] }>(`/api/ai/features?${query}`);
+  const suggestions = useLazyFetch<{ suggestions: AISuggestion[] }>(`/api/ai/suggestions?${query}`);
+  const security = useLazyFetch<SecurityReport>(`/api/ai/security?${query}`);
+  const complexity = useLazyFetch<ComplexityMetrics>(`/api/ai/architecture?${query}&type=complexity`);
+  const executionFlow = useLazyFetch<ExecutionFlowData>(`/api/ai/architecture?${query}&type=execution-flow`);
+  const learning = useLazyFetch<ComponentProps<typeof LearningMode>>(`/api/ai/onboarding?${query}&type=learning`);
+  const issues = useLazyFetch<IssueData>(`/api/git/issues?${query}`);
+  const pulls = useLazyFetch<PullData>(`/api/git/pulls?${query}`);
 
-  // Git data (loads automatically)
-  const { gitData, loading: gitLoading } = useGitData(owner, repo);
+  const [gitRequested, setGitRequested] = useState(initialSection === "git");
+  const { gitData, loading: gitLoading, error: gitError, refetch: refetchGit } = useGitData(
+    owner, repo, gitRequested || initialSection === "git",
+  );
 
-  if (loading) {
+  if (loading || error) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
-        <div className="relative">
-          <div className="h-16 w-16 rounded-2xl liquid-glass flex items-center justify-center">
-            <Loader2 className="h-8 w-8 text-white animate-spin" />
+      <section className="analysis-state" aria-live="polite">
+        <p className="eyebrow"><span className="signal" /> Repository analysis</p>
+        <h1>{loading ? "Reading repository…" : "Unable to open repository"}</h1>
+        <p>{loading ? `Loading the file tree and metadata for ${owner}/${repo}.` : error}</p>
+        {loading ? <Loader2 className="animate-spin" size={24} aria-hidden="true" /> : (
+          <div className="flex flex-wrap items-center gap-4">
+            <button className="report-action" onClick={refetch}>Try again</button>
+            <Link href="/dashboard" className="report-link">Choose another repository</Link>
           </div>
-        </div>
-        <div className="text-center">
-          <h2 className="font-semibold mb-1 text-white">Analyzing Repository</h2>
-          <p className="text-sm text-white/50">Fetching data and generating AI insights for {owner}/{repo}...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4">
-        <div className="h-16 w-16 rounded-2xl liquid-glass flex items-center justify-center">
-          <AlertCircle className="h-8 w-8 text-white" />
-        </div>
-        <div className="text-center">
-          <h2 className="font-semibold mb-1 text-white">Analysis Failed</h2>
-          <p className="text-sm text-white/50 max-w-md">{error}</p>
-        </div>
-      </div>
+        )}
+      </section>
     );
   }
 
@@ -164,15 +156,13 @@ export default function RepoAnalysisPage({ params }: { params: Promise<{ owner: 
   const summaryStr = summary ? JSON.stringify(summary) : "";
 
   return (
-    <div className="max-w-6xl mx-auto text-white">
+    <div className="report">
       {/* Header */}
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="mb-6">
         <div className="flex flex-wrap items-start justify-between gap-4 mb-3">
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-bold flex items-center gap-2">
-              <span className="text-white/50 font-normal">{metadata.owner}/</span>
-              <span className="text-white">{metadata.name}</span>
-            </h1>
+          <div className="min-w-0">
+            <p className="eyebrow mb-4"><span className="signal" /> {metadata.owner} / Repository report</p>
+            <h1 className="report-title">{metadata.name}</h1>
             {metadata.description && (
               <p className="text-white/60 mt-1 max-w-2xl">{metadata.description}</p>
             )}
@@ -180,7 +170,7 @@ export default function RepoAnalysisPage({ params }: { params: Promise<{ owner: 
           <a
             href={`https://github.com/${metadata.fullName}`}
             target="_blank" rel="noopener noreferrer"
-            className="flex items-center gap-1.5 text-sm text-white/60 hover:text-white transition-colors liquid-glass px-4 py-2 rounded-lg"
+            className="report-link"
           >
             View on GitHub <ExternalLink className="h-3.5 w-3.5" />
           </a>
@@ -196,7 +186,7 @@ export default function RepoAnalysisPage({ params }: { params: Promise<{ owner: 
           </div>
         )}
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="stat-strip">
           <StatCard icon={Star} label="Stars" value={metadata.stars} />
           <StatCard icon={GitFork} label="Forks" value={metadata.forks} />
           <StatCard icon={Eye} label="Watchers" value={metadata.watchers} />
@@ -206,16 +196,14 @@ export default function RepoAnalysisPage({ params }: { params: Promise<{ owner: 
 
       {/* Tabs */}
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}>
-        <Tabs defaultValue="overview" className="space-y-4">
-          <TabsList className="liquid-glass h-auto p-1.5 flex flex-wrap gap-1 rounded-xl">
-            <TabsTrigger value="overview" className="data-[state=active]:bg-white/10 data-[state=active]:text-white rounded-lg text-xs sm:text-sm text-white/60 hover:text-white">Overview</TabsTrigger>
-            <TabsTrigger value="structure" className="data-[state=active]:bg-white/10 data-[state=active]:text-white rounded-lg text-xs sm:text-sm text-white/60 hover:text-white">Structure</TabsTrigger>
-            <TabsTrigger value="architecture" className="data-[state=active]:bg-white/10 data-[state=active]:text-white rounded-lg text-xs sm:text-sm text-white/60 hover:text-white">Architecture</TabsTrigger>
-            <TabsTrigger value="git" className="data-[state=active]:bg-white/10 data-[state=active]:text-white rounded-lg text-xs sm:text-sm text-white/60 hover:text-white">Git & History</TabsTrigger>
-            <TabsTrigger value="quality" className="data-[state=active]:bg-white/10 data-[state=active]:text-white rounded-lg text-xs sm:text-sm text-white/60 hover:text-white">Quality & Security</TabsTrigger>
-            <TabsTrigger value="onboarding" className="data-[state=active]:bg-white/10 data-[state=active]:text-white rounded-lg text-xs sm:text-sm text-white/60 hover:text-white">Onboarding</TabsTrigger>
-            <TabsTrigger value="insights" className="data-[state=active]:bg-white/10 data-[state=active]:text-white rounded-lg text-xs sm:text-sm text-white/60 hover:text-white">Insights</TabsTrigger>
-            <TabsTrigger value="chat" className="data-[state=active]:bg-white/10 data-[state=active]:text-white rounded-lg text-xs sm:text-sm text-white/60 hover:text-white">Chat</TabsTrigger>
+        <Tabs
+          key={initialSection}
+          defaultValue={initialSection}
+          onValueChange={value => { if (value === "git") setGitRequested(true); }}
+          className="space-y-4"
+        >
+          <TabsList className="report-tabs" aria-label="Repository report sections">
+            {sections.map(([value, label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}
           </TabsList>
 
           {/* ===== OVERVIEW TAB ===== */}
@@ -237,6 +225,7 @@ export default function RepoAnalysisPage({ params }: { params: Promise<{ owner: 
             </div>
 
             {/* AI Summary */}
+            {summaryLoading && <LoadingCard label="Writing AI summary…" />}
             {summary && (
               <div className="liquid-glass rounded-2xl p-6 space-y-4">
                 <h3 className="font-semibold flex items-center gap-2 text-white">
@@ -253,7 +242,7 @@ export default function RepoAnalysisPage({ params }: { params: Promise<{ owner: 
                   <div>
                     <h4 className="text-sm font-medium mb-2 text-white">Key Components</h4>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {summary.keyComponents.slice(0, 6).map((c: any, i: number) => (
+                      {summary.keyComponents.slice(0, 6).map((c, i) => (
                         <div key={i} className="p-4 rounded-xl liquid-glass text-sm">
                           <div className="font-medium text-white">{c.name}</div>
                           <div className="text-xs text-white/60 mt-1">{c.description}</div>
@@ -395,6 +384,11 @@ export default function RepoAnalysisPage({ params }: { params: Promise<{ owner: 
           <TabsContent value="git" className="space-y-6">
             {gitLoading ? (
               <LoadingCard label="Loading git history..." />
+            ) : gitError ? (
+              <div className="liquid-glass load-section" role="alert">
+                <p>{gitError}</p>
+                <button className="report-action" onClick={refetchGit}>Try again</button>
+              </div>
             ) : gitData ? (
               <>
                 <RepoTimeline commits={gitData.commits} />
@@ -469,7 +463,7 @@ export default function RepoAnalysisPage({ params }: { params: Promise<{ owner: 
 
           {/* ===== CHAT TAB ===== */}
           <TabsContent value="chat">
-            <div className="liquid-glass rounded-2xl overflow-hidden min-h-[600px]">
+            <div className="liquid-glass rounded-2xl overflow-hidden">
               <ChatInterface repoName={`${owner}/${repo}`} treeStr={treeStr} summary={summaryStr} />
             </div>
           </TabsContent>

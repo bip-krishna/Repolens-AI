@@ -50,7 +50,7 @@ function parseMessageContent(content: string) {
           const isFilePath = /\b[\w\-./]+\.[a-zA-Z]{2,4}\b/.test(word);
           if (isFilePath && !word.startsWith("http")) {
             return (
-              <code key={j} className="bg-white/10 px-1.5 py-0.5 rounded text-xs font-mono text-purple-300">
+              <code key={j} className="bg-white/10 px-1.5 py-0.5 rounded text-xs font-mono text-[var(--acid)]">
                 {word}
               </code>
             );
@@ -71,12 +71,12 @@ function MessageBubble({ message }: { message: ChatMessage }) {
       className={`flex gap-3 ${isUser ? "justify-end" : "justify-start"}`}
     >
       {!isUser && (
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-purple-500 to-blue-500">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#42513a]">
           <Bot className="h-4 w-4 text-white" />
         </div>
       )}
       <div className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
-        isUser ? "bg-gradient-to-r from-purple-600 to-blue-600 text-white" : "glass"
+        isUser ? "bg-[#374733] text-white" : "glass"
       }`}>
         <div className="whitespace-pre-wrap">
           {message.content ? parseMessageContent(message.content) : (
@@ -104,11 +104,11 @@ export function ChatInterface({
 }) {
   const { messages, sendMessage, isStreaming, stopStreaming } = useChat(repoName, treeStr, summary);
   const [input, setInput] = useState("");
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const transcript = useRef<HTMLDivElement>(null);
 
   // Auto-scroll to bottom when messages change
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
   }, [messages]);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -119,14 +119,14 @@ export function ChatInterface({
   };
 
   return (
-    <div className="flex flex-col h-[600px] rounded-xl glass overflow-hidden">
+    <div className="flex flex-col h-[min(600px,76dvh)] min-h-80 overflow-hidden">
       {/* Messages — plain div with overflow-y-auto instead of ScrollArea */}
-      <div className="flex-1 overflow-y-auto p-4 scroll-smooth">
+      <div ref={transcript} className="flex-1 overflow-y-auto p-4">
         <div className="flex flex-col gap-4">
           {messages.length === 0 && (
             <div className="flex flex-col items-center justify-center h-full py-12 gap-4">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-purple-500/20 to-blue-500/20 border border-purple-500/20">
-                <Sparkles className="h-7 w-7 text-purple-400" />
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#303c2f] border border-[#526049]">
+                <Sparkles className="h-7 w-7 text-[var(--acid)]" />
               </div>
               <div className="text-center">
                 <h3 className="font-semibold mb-1">Chat with this repository</h3>
@@ -137,7 +137,7 @@ export function ChatInterface({
                   <button
                     key={q}
                     onClick={() => sendMessage(q)}
-                    className="text-xs px-3 py-1.5 rounded-full glass hover:bg-white/10 transition-colors text-muted-foreground hover:text-foreground"
+                    className="text-xs px-3 py-1.5 rounded-md border border-white/20 hover:bg-white/10 transition-colors text-[#c5cfbf] hover:text-white"
                   >
                     {q}
                   </button>
@@ -148,8 +148,6 @@ export function ChatInterface({
           {messages.map((msg) => (
             <MessageBubble key={msg.id} message={msg} />
           ))}
-          {/* Invisible element at the bottom to scroll into view */}
-          <div ref={bottomRef} />
         </div>
       </div>
 
@@ -160,16 +158,17 @@ export function ChatInterface({
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask about this repository..."
-            className="flex-1 bg-white/5 rounded-xl px-4 py-3 text-sm placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-purple-500/50"
+            aria-label="Message about this repository"
+            placeholder="Ask about this repository…"
+            className="min-w-0 flex-1 bg-white/5 rounded-xl px-4 py-3 text-sm placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-[var(--acid)]"
             disabled={isStreaming}
           />
           {isStreaming ? (
-            <Button type="button" onClick={stopStreaming} variant="outline" size="icon" className="h-12 w-12 rounded-xl">
+            <Button type="button" onClick={stopStreaming} aria-label="Stop response" variant="outline" size="icon" className="h-12 w-12 rounded-xl">
               <Square className="h-4 w-4" />
             </Button>
           ) : (
-            <Button type="submit" disabled={!input.trim()} className="h-12 w-12 rounded-xl bg-gradient-to-r from-purple-600 to-blue-600">
+            <Button type="submit" aria-label="Send message" disabled={!input.trim()} className="h-12 w-12 rounded-xl bg-[var(--acid)] text-[var(--ink)] hover:bg-[#ebffbb]">
               <Send className="h-4 w-4" />
             </Button>
           )}

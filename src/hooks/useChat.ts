@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useRef, useEffect } from "react";
 import type { ChatMessage } from "@/types";
 
 export function useChat(repoName: string, treeStr: string, summary: string) {
@@ -8,78 +8,73 @@ export function useChat(repoName: string, treeStr: string, summary: string) {
   const [isStreaming, setIsStreaming] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
+  useEffect(() => () => abortRef.current?.abort(), []);
+
   const sendMessage = useCallback(async (content: string) => {
-    const userMsg: ChatMessage = {
-      id: `user-${Date.now()}`,
-      role: "user",
-      content,
-      timestamp: new Date(),
-    };
-
-    const aiMsg: ChatMessage = {
-      id: `ai-${Date.now()}`,
-      role: "assistant",
-      content: "",
-      timestamp: new Date(),
-    };
-
-    setMessages((prev) => [...prev, userMsg, aiMsg]);
+    if (!content.trim() || abortRef.current) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const timestamp = new Date();
+    const userMsg: ChatMessage = { id: `user-${timestamp.getTime()}`, role: "user", content, timestamp };
+    const aiMsg: ChatMessage = { id: `ai-${timestamp.getTime()}`, role: "assistant", content: "", timestamp };
+    setMessages(prev => [...prev, userMsg, aiMsg]);
     setIsStreaming(true);
 
-    try {
-      abortRef.current = new AbortController();
-      const allMessages = [...messages, userMsg].map((m) => ({
-        role: m.role, content: m.content,
-      }));
+    function updateReply(content: string) {
+      setMessages(prev => prev.map(message => message.id === aiMsg.id ? { ...message, content } : message));
+    }
 
+    let answer = "";
+    try {
       const res = await fetch("/api/ai/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: allMessages, repoName, treeStr, summary }),
-        signal: abortRef.current.signal,
+        body: JSON.stringify({
+          messages: [...messages, userMsg].map(({ role, content }) => ({ role, content })),
+          repoName, treeStr, summary,
+        }),
+        signal: controller.signal,
       });
-
-      const reader = res.body?.getReader();
-      const decoder = new TextDecoder();
-
-      if (!reader) throw new Error("No response body");
-
-      let accumulated = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        const text = decoder.decode(value);
-        const lines = text.split("\n").filter((l) => l.startsWith("data: "));
-
-        for (const line of lines) {
-          try {
-            const data = JSON.parse(line.slice(6));
-            if (data.content) {
-              accumulated += data.content;
-              setMessages((prev) =>
-                prev.map((m) => m.id === aiMsg.id ? { ...m, content: accumulated } : m)
-              );
-            }
-            if (data.done) break;
-          } catch { /* skip malformed chunks */ }
-        }
+      if (!res.ok) {
+        const payload = await res.json().catch(() => null);
+        throw new Error(payload?.error || "Chat is unavailable. Try again.");
       }
-    } catch (err: any) {
-      if (err.name !== "AbortError") {
-        setMessages((prev) =>
-          prev.map((m) => m.id === aiMsg.id ? { ...m, content: "Sorry, I encountered an error. Please try again." } : m)
-        );
+      if (!res.body) throw new Error("The server returned an empty response.");
+
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let pending = "";
+      let finished = false;
+      while (!finished) {
+        const { done, value } = await reader.read();
+        // A network chunk can end in the middle of an event or a character.
+        const lines = (pending + (value ?? "")).split("\n");
+        pending = done ? "" : lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          const event = JSON.parse(line.slice(6));
+          if (event.error) throw new Error(event.error);
+          if (event.content) {
+            answer += event.content;
+            updateReply(answer);
+          }
+          if (event.done) finished = true;
+        }
+        if (done) break;
+      }
+      if (!answer) updateReply("The server returned an empty response.");
+    } catch (error) {
+      if (controller.signal.aborted) {
+        updateReply(answer || "Response stopped.");
+      } else {
+        const reason = error instanceof Error ? error.message : "Chat is unavailable. Try again.";
+        updateReply(answer ? `${answer}\n\n${reason}` : reason);
       }
     } finally {
+      abortRef.current = null;
       setIsStreaming(false);
     }
   }, [messages, repoName, treeStr, summary]);
 
-  const stopStreaming = useCallback(() => {
-    abortRef.current?.abort();
-    setIsStreaming(false);
-  }, []);
-
+  const stopStreaming = useCallback(() => abortRef.current?.abort(), []);
   return { messages, sendMessage, isStreaming, stopStreaming };
 }

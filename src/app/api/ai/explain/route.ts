@@ -1,23 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateExplanation } from "@/lib/ai";
 import { codeExplainPrompt } from "@/lib/prompts";
+import { apiError, apiFailure } from "@/lib/repository-route";
 
 export async function POST(request: NextRequest) {
+  const body = await request.json().catch(() => null) as {
+    filePath?: unknown;
+    code?: unknown;
+    repoContext?: unknown;
+  } | null;
+  const { filePath, code, repoContext } = body ?? {};
+  if (typeof filePath !== "string" || !filePath || typeof code !== "string" || !code) {
+    return apiError("Missing filePath or code", 400);
+  }
+  if (!process.env.GROQ_API_KEY) return apiError("AI explanations are not configured.", 503);
+
   try {
-    const { filePath, code, repoContext } = await request.json();
-
-    if (!filePath || !code) {
-      return NextResponse.json({ success: false, error: "Missing filePath or code" }, { status: 400 });
-    }
-
-    if (!process.env.GOOGLE_API_KEY) {
-      return NextResponse.json({ success: false, error: "GOOGLE_API_KEY not configured" }, { status: 500 });
-    }
-
-    const prompt = codeExplainPrompt(filePath, code, repoContext || "");
-    const explanation = await generateExplanation(prompt);
+    const prompt = codeExplainPrompt(filePath, code, typeof repoContext === "string" ? repoContext : "");
+    const explanation = await generateExplanation(prompt, request.signal);
     return NextResponse.json({ success: true, data: explanation });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  } catch (error) {
+    return apiFailure(error);
   }
 }

@@ -5,15 +5,17 @@ import type { RepoTreeItem, FileTreeNode, Framework, RepoStats } from "@/types";
  */
 export function buildFileTree(items: RepoTreeItem[]): FileTreeNode {
   const root: FileTreeNode = { name: "/", path: "", type: "directory", children: [] };
+  const directories = new Map([["", root]]);
 
   for (const item of items) {
     const parts = item.path.split("/");
     let current = root;
+    let currentPath = "";
 
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       const isLast = i === parts.length - 1;
-      const currentPath = parts.slice(0, i + 1).join("/");
+      currentPath = currentPath ? `${currentPath}/${part}` : part;
 
       if (isLast && item.type === "blob") {
         const ext = part.includes(".") ? part.split(".").pop() : undefined;
@@ -23,10 +25,11 @@ export function buildFileTree(items: RepoTreeItem[]): FileTreeNode {
         });
       } else {
         current.children = current.children || [];
-        let dir = current.children.find((c) => c.name === part && c.type === "directory");
+        let dir = directories.get(currentPath);
         if (!dir) {
           dir = { name: part, path: currentPath, type: "directory", children: [] };
           current.children.push(dir);
+          directories.set(currentPath, dir);
         }
         current = dir;
       }
@@ -50,7 +53,21 @@ function sortTree(node: FileTreeNode) {
 /**
  * Detect frameworks and tools based on file tree and config files.
  */
-export function detectFrameworks(items: RepoTreeItem[], packageJson?: any): Framework[] {
+interface PackageManifest {
+  dependencies?: Record<string, unknown>;
+  devDependencies?: Record<string, unknown>;
+}
+
+export function parsePackageManifest(content: string | null): PackageManifest | null {
+  if (!content) return null;
+  try {
+    return JSON.parse(content);
+  } catch {
+    return null;
+  }
+}
+
+export function detectFrameworks(items: RepoTreeItem[], packageJson?: PackageManifest | null): Framework[] {
   const frameworks: Framework[] = [];
   const paths = items.map((i) => i.path);
   const hasFile = (name: string) => paths.some((p) => p.endsWith(name));
@@ -109,26 +126,34 @@ export function detectFrameworks(items: RepoTreeItem[], packageJson?: any): Fram
  * Compute repository statistics from tree items.
  */
 export function computeStats(items: RepoTreeItem[]): RepoStats {
-  const files = items.filter((i) => i.type === "blob");
-  const dirs = items.filter((i) => i.type === "tree");
+  let totalFiles = 0;
+  let totalDirectories = 0;
+  let totalSize = 0;
   const byExt: Record<string, number> = {};
+  const largestFiles: RepoStats["largestFiles"] = [];
 
-  for (const f of files) {
-    const ext = f.path.includes(".") ? `.${f.path.split(".").pop()}` : "no extension";
+  for (const { type, path, size } of items) {
+    if (type === "tree") totalDirectories++;
+    if (type !== "blob") continue;
+    totalFiles++;
+    totalSize += size ?? 0;
+    const lastDot = path.lastIndexOf(".");
+    const ext = lastDot < 0 ? "no extension" : path.slice(lastDot);
     byExt[ext] = (byExt[ext] || 0) + 1;
+    if (size === undefined) continue;
+
+    const rank = largestFiles.findIndex(file => file.size < size);
+    const entry = { path, size };
+    if (rank >= 0) largestFiles.splice(rank, 0, entry);
+    else if (largestFiles.length < 10) largestFiles.push(entry);
+    if (largestFiles.length > 10) largestFiles.pop();
   }
 
-  const largest = files
-    .filter((f) => f.size !== undefined)
-    .sort((a, b) => (b.size || 0) - (a.size || 0))
-    .slice(0, 10)
-    .map((f) => ({ path: f.path, size: f.size || 0 }));
-
   return {
-    totalFiles: files.length,
-    totalDirectories: dirs.length,
-    totalSize: files.reduce((sum, f) => sum + (f.size || 0), 0),
+    totalFiles,
+    totalDirectories,
+    totalSize,
     filesByExtension: byExt,
-    largestFiles: largest,
+    largestFiles,
   };
 }

@@ -1,50 +1,62 @@
-import { NextRequest, NextResponse } from "next/server";
-import { streamChat } from "@/lib/ai";
+import { NextRequest } from "next/server";
+import { streamChat, type ChatMessage } from "@/lib/ai";
 import { chatSystemPrompt } from "@/lib/prompts";
+import { apiError } from "@/lib/repository-route";
+
+function isChatMessage(value: unknown): value is ChatMessage {
+  if (!value || typeof value !== "object") return false;
+  const { role, content } = value as { role?: unknown; content?: unknown };
+  return (role === "user" || role === "assistant") && typeof content === "string";
+}
 
 export async function POST(request: NextRequest) {
-  try {
-    const body = await request.json();
-    const { messages, repoName, treeStr, summary } = body;
-
-    if (!messages?.length) {
-      return NextResponse.json({ success: false, error: "No messages provided" }, { status: 400 });
-    }
-
-    if (!process.env.GROQ_API_KEY) {
-      return NextResponse.json({ success: false, error: "GROQ_API_KEY not configured" }, { status: 500 });
-    }
-
-    const systemPrompt = chatSystemPrompt(
-      repoName || "Unknown",
-      treeStr || "",
-      summary || "No summary available"
-    );
-
-    const encoder = new TextEncoder();
-    const stream = new ReadableStream({
-      async start(controller) {
-        try {
-          for await (const chunk of streamChat(systemPrompt, messages)) {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ content: chunk, done: false })}\n\n`));
-          }
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ content: "", done: true })}\n\n`));
-          controller.close();
-        } catch (error: any) {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: error.message, done: true })}\n\n`));
-          controller.close();
-        }
-      },
-    });
-
-    return new Response(stream, {
-      headers: {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache",
-        Connection: "keep-alive",
-      },
-    });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+  const body = await request.json().catch(() => null) as {
+    messages?: unknown;
+    repoName?: unknown;
+    treeStr?: unknown;
+    summary?: unknown;
+  } | null;
+  const { messages, repoName, treeStr, summary } = body ?? {};
+  if (!Array.isArray(messages) || !messages.length || !messages.every(isChatMessage)) {
+    return apiError("Provide valid chat messages.", 400);
   }
+  if (!process.env.GROQ_API_KEY) return apiError("AI chat is not configured.", 503);
+
+  const systemPrompt = chatSystemPrompt(
+    typeof repoName === "string" ? repoName.slice(0, 150) : "Unknown",
+    typeof treeStr === "string" ? treeStr : "",
+    typeof summary === "string" ? summary : "No summary available",
+  );
+
+  const cancellation = new AbortController();
+  const signal = AbortSignal.any([request.signal, cancellation.signal]);
+  const chunks = streamChat(systemPrompt, messages, signal);
+  const encoder = new TextEncoder();
+  const encode = (event: object) => encoder.encode(`data: ${JSON.stringify(event)}\n\n`);
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const chunk = await chunks.next();
+        if (cancellation.signal.aborted) return;
+        if (chunk.done) {
+          controller.enqueue(encode({ content: "", done: true }));
+          controller.close();
+          return;
+        }
+        controller.enqueue(encode({ content: chunk.value, done: false }));
+      } catch {
+        if (cancellation.signal.aborted) return;
+        if (!signal.aborted) controller.enqueue(encode({ error: "AI chat could not complete the request.", done: true }));
+        controller.close();
+      }
+    },
+    async cancel() {
+      cancellation.abort();
+      await chunks.return(undefined);
+    },
+  });
+
+  return new Response(stream, {
+    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
+  });
 }
